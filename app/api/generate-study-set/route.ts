@@ -31,11 +31,11 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Generate flashcards using OpenAI
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    // Generate flashcards using GitHub Models
+    const response = await fetch("https://models.inference.ai.azure.com/chat/completions", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -74,7 +74,7 @@ Do not include any other text or formatting.`,
     })
 
     if (!response.ok) {
-      console.error("OpenAI API error:", await response.text())
+      console.error("GitHub Models API error:", await response.text())
       return NextResponse.json(
         {
           error: "Failed to generate flashcards",

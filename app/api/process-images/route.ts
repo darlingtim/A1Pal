@@ -23,15 +23,15 @@ export async function POST(request: NextRequest) {
 
     let extractedText = ""
 
-    // Process each image with OpenAI Vision API
+    // Process each image with GitHub Models Vision API
     for (const image of images) {
       const buffer = await image.arrayBuffer()
       const base64Image = Buffer.from(buffer).toString("base64")
 
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      const response = await fetch("https://models.inference.ai.azure.com/chat/completions", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+          Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
       })
 
       if (!response.ok) {
-        console.error("OpenAI API error:", await response.text())
+        console.error("GitHub Models API error:", await response.text())
         continue // Skip this image and continue with others
       }
 
