@@ -1,11 +1,13 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   Dialog,
   DialogContent,
@@ -14,442 +16,445 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Users, Plus, Search, MessageCircle, UserPlus, Calendar } from "lucide-react"
-import { createBrowserClient } from "@supabase/ssr"
+import { Users, Plus, Search, Calendar, MessageCircle, UserPlus, Clock, Target, Crown } from "lucide-react"
 
 interface StudyGroup {
   id: string
   name: string
   description: string
-  group_code: string
-  subject_id: string
-  exam_focus: string
+  group_type: string
+  subject_focus: string
+  exam_target: string
+  current_members: number
   max_members: number
-  is_public: boolean
-  member_count: number
-  creator_name: string
-  subjects?: { name: string }
+  group_code: string
+  created_by: string
+  created_at: string
+  member_role?: string
 }
 
-interface GroupMember {
+interface GroupSession {
   id: string
-  role: string
-  contribution_score: number
-  profiles: { full_name: string }
+  session_name: string
+  description: string
+  session_type: string
+  scheduled_start: string
+  scheduled_end: string
+  current_participants: number
+  max_participants: number
+  created_by: string
 }
 
-export function StudyGroupsDashboard() {
-  const [myGroups, setMyGroups] = useState<StudyGroup[]>([])
-  const [publicGroups, setPublicGroups] = useState<StudyGroup[]>([])
-  const [searchQuery, setSearchQuery] = useState("")
-  const [showCreateDialog, setShowCreateDialog] = useState(false)
-  const [showJoinDialog, setShowJoinDialog] = useState(false)
-  const [loading, setLoading] = useState(true)
+interface GroupDiscussion {
+  id: string
+  title: string
+  description: string
+  discussion_type: string
+  created_by: string
+  reply_count: number
+  last_activity: string
+  is_pinned: boolean
+}
+
+interface StudyBuddy {
+  id: string
+  name: string
+  subject_focus: string
+  study_goals: string
+  compatibility_score: number
+  avatar?: string
+}
+
+interface StudyGroupsDashboardProps {
+  userGroups: StudyGroup[]
+  availableGroups: StudyGroup[]
+  groupSessions: GroupSession[]
+  discussions: GroupDiscussion[]
+  studyBuddies: StudyBuddy[]
+  onCreateGroup: (groupData: any) => void
+  onJoinGroup: (groupId: string) => void
+  onLeaveGroup: (groupId: string) => void
+  onCreateSession: (sessionData: any) => void
+  onJoinSession: (sessionId: string) => void
+  onCreateDiscussion: (discussionData: any) => void
+  onSendBuddyRequest: (buddyId: string, message: string) => void
+}
+
+export function StudyGroupsDashboard({
+  userGroups,
+  availableGroups,
+  groupSessions,
+  discussions,
+  studyBuddies,
+  onCreateGroup,
+  onJoinGroup,
+  onLeaveGroup,
+  onCreateSession,
+  onJoinSession,
+  onCreateDiscussion,
+  onSendBuddyRequest,
+}: StudyGroupsDashboardProps) {
+  const [searchTerm, setSearchTerm] = useState("")
+  const [selectedSubject, setSelectedSubject] = useState<string>("")
+  const [showCreateGroup, setShowCreateGroup] = useState(false)
+  const [showCreateSession, setShowCreateSession] = useState(false)
+  const [showCreateDiscussion, setShowCreateDiscussion] = useState(false)
+
   const [newGroup, setNewGroup] = useState({
     name: "",
     description: "",
-    exam_focus: "",
-    is_public: true,
-    max_members: 20,
+    group_type: "public",
+    subject_focus: "",
+    exam_target: "",
+    max_members: 50,
   })
-  const [joinCode, setJoinCode] = useState("")
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  )
+  const [newSession, setNewSession] = useState({
+    session_name: "",
+    description: "",
+    session_type: "flashcards",
+    scheduled_start: "",
+    scheduled_end: "",
+    max_participants: 20,
+    group_id: "",
+  })
 
-  useEffect(() => {
-    fetchStudyGroups()
-  }, [])
+  const [newDiscussion, setNewDiscussion] = useState({
+    title: "",
+    description: "",
+    discussion_type: "general",
+    group_id: "",
+  })
 
-  const fetchStudyGroups = async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
+  const filteredGroups = availableGroups.filter((group) => {
+    const matchesSearch =
+      group.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      group.description?.toLowerCase().includes(searchTerm.toLowerCase())
+    const matchesSubject = !selectedSubject || group.subject_focus === selectedSubject
+    return matchesSearch && matchesSubject
+  })
 
-      // Fetch user's groups
-      const { data: userGroups } = await supabase
-        .from("study_groups")
-        .select(`
-          *,
-          subjects(name),
-          study_group_members!inner(role),
-          profiles!creator_id(full_name)
-        `)
-        .eq("study_group_members.user_id", user.id)
-        .eq("is_active", true)
-
-      // Fetch public groups (excluding user's groups)
-      const { data: publicGroupsData } = await supabase
-        .from("study_groups")
-        .select(`
-          *,
-          subjects(name),
-          profiles!creator_id(full_name)
-        `)
-        .eq("is_public", true)
-        .eq("is_active", true)
-        .not("id", "in", `(${userGroups?.map((g) => g.id).join(",") || "''"}`)
-        .limit(10)
-
-      // Get member counts for all groups
-      const allGroupIds = [...(userGroups || []), ...(publicGroupsData || [])].map((g) => g.id)
-      const { data: memberCounts } = await supabase
-        .from("study_group_members")
-        .select("group_id")
-        .in("group_id", allGroupIds)
-        .eq("is_active", true)
-
-      const memberCountMap =
-        memberCounts?.reduce(
-          (acc, member) => {
-            acc[member.group_id] = (acc[member.group_id] || 0) + 1
-            return acc
-          },
-          {} as Record<string, number>,
-        ) || {}
-
-      const processGroups = (groups: any[]) =>
-        groups?.map((group) => ({
-          ...group,
-          member_count: memberCountMap[group.id] || 0,
-          creator_name: group.profiles?.full_name || "Unknown",
-        })) || []
-
-      setMyGroups(processGroups(userGroups))
-      setPublicGroups(processGroups(publicGroupsData))
-    } catch (error) {
-      console.error("Error fetching study groups:", error)
-    } finally {
-      setLoading(false)
+  const getGroupTypeColor = (type: string) => {
+    switch (type) {
+      case "public":
+        return "bg-green-100 text-green-800"
+      case "private":
+        return "bg-blue-100 text-blue-800"
+      case "invite_only":
+        return "bg-purple-100 text-purple-800"
+      default:
+        return "bg-gray-100 text-gray-800"
     }
   }
 
-  const createStudyGroup = async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const { data: group, error } = await supabase
-        .from("study_groups")
-        .insert({
-          name: newGroup.name,
-          description: newGroup.description,
-          creator_id: user.id,
-          exam_focus: newGroup.exam_focus,
-          is_public: newGroup.is_public,
-          max_members: newGroup.max_members,
-        })
-        .select()
-        .single()
-
-      if (error) throw error
-
-      // Add creator as admin member
-      await supabase.from("study_group_members").insert({
-        group_id: group.id,
-        user_id: user.id,
-        role: "admin",
-      })
-
-      setShowCreateDialog(false)
-      setNewGroup({ name: "", description: "", exam_focus: "", is_public: true, max_members: 20 })
-      fetchStudyGroups()
-    } catch (error) {
-      console.error("Error creating study group:", error)
+  const getSessionTypeIcon = (type: string) => {
+    switch (type) {
+      case "flashcards":
+        return "📚"
+      case "quiz":
+        return "🧠"
+      case "discussion":
+        return "💬"
+      case "peer_review":
+        return "👥"
+      default:
+        return "📖"
     }
   }
 
-  const joinStudyGroup = async (groupId?: string, code?: string) => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      let targetGroupId = groupId
-
-      if (code) {
-        const { data: group } = await supabase
-          .from("study_groups")
-          .select("id")
-          .eq("group_code", code.toUpperCase())
-          .single()
-
-        if (!group) {
-          alert("Invalid group code")
-          return
-        }
-        targetGroupId = group.id
-      }
-
-      if (!targetGroupId) return
-
-      const { error } = await supabase.from("study_group_members").insert({
-        group_id: targetGroupId,
-        user_id: user.id,
-        role: "member",
-      })
-
-      if (error) throw error
-
-      setShowJoinDialog(false)
-      setJoinCode("")
-      fetchStudyGroups()
-    } catch (error) {
-      console.error("Error joining study group:", error)
+  const getDiscussionTypeColor = (type: string) => {
+    switch (type) {
+      case "question":
+        return "bg-blue-100 text-blue-800"
+      case "study_help":
+        return "bg-green-100 text-green-800"
+      case "announcement":
+        return "bg-yellow-100 text-yellow-800"
+      default:
+        return "bg-gray-100 text-gray-800"
     }
   }
 
-  const filteredPublicGroups = publicGroups.filter(
-    (group) =>
-      group.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      group.exam_focus.toLowerCase().includes(searchQuery.toLowerCase()),
-  )
+  const handleCreateGroup = () => {
+    onCreateGroup(newGroup)
+    setNewGroup({
+      name: "",
+      description: "",
+      group_type: "public",
+      subject_focus: "",
+      exam_target: "",
+      max_members: 50,
+    })
+    setShowCreateGroup(false)
+  }
 
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3].map((i) => (
-            <Card key={i} className="animate-pulse">
-              <CardHeader className="space-y-2">
-                <div className="h-4 bg-gray-200 rounded w-3/4"></div>
-                <div className="h-3 bg-gray-200 rounded w-1/2"></div>
-              </CardHeader>
-              <CardContent>
-                <div className="h-20 bg-gray-200 rounded"></div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      </div>
-    )
+  const handleCreateSession = () => {
+    onCreateSession(newSession)
+    setNewSession({
+      session_name: "",
+      description: "",
+      session_type: "flashcards",
+      scheduled_start: "",
+      scheduled_end: "",
+      max_participants: 20,
+      group_id: "",
+    })
+    setShowCreateSession(false)
+  }
+
+  const handleCreateDiscussion = () => {
+    onCreateDiscussion(newDiscussion)
+    setNewDiscussion({
+      title: "",
+      description: "",
+      discussion_type: "general",
+      group_id: "",
+    })
+    setShowCreateDiscussion(false)
   }
 
   return (
     <div className="space-y-6">
-      {/* Header Actions */}
-      <div className="flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
+      {/* Header */}
+      <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Study Groups</h2>
-          <p className="text-gray-600">Collaborate and learn together with fellow students</p>
+          <h1 className="text-3xl font-bold">Study Groups</h1>
+          <p className="text-muted-foreground">Collaborate with peers and enhance your learning experience</p>
         </div>
-        <div className="flex gap-2">
-          <Dialog open={showJoinDialog} onOpenChange={setShowJoinDialog}>
-            <DialogTrigger asChild>
-              <Button variant="outline">
-                <UserPlus className="h-4 w-4 mr-2" />
-                Join Group
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Join Study Group</DialogTitle>
-                <DialogDescription>Enter the group code to join an existing study group</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4">
-                <div>
-                  <Label htmlFor="groupCode">Group Code</Label>
-                  <Input
-                    id="groupCode"
-                    placeholder="Enter 8-character code"
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    maxLength={8}
-                  />
-                </div>
-                <Button onClick={() => joinStudyGroup(undefined, joinCode)} className="w-full">
-                  Join Group
-                </Button>
+        <Dialog open={showCreateGroup} onOpenChange={setShowCreateGroup}>
+          <DialogTrigger asChild>
+            <Button>
+              <Plus className="h-4 w-4 mr-2" />
+              Create Group
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Create Study Group</DialogTitle>
+              <DialogDescription>Start a new study group and invite others to join</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div>
+                <label className="text-sm font-medium">Group Name</label>
+                <Input
+                  value={newGroup.name}
+                  onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
+                  placeholder="e.g., JAMB Mathematics 2024"
+                />
               </div>
-            </DialogContent>
-          </Dialog>
-
-          <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="h-4 w-4 mr-2" />
-                Create Group
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-md">
-              <DialogHeader>
-                <DialogTitle>Create Study Group</DialogTitle>
-                <DialogDescription>Start a new study group and invite others to join</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4">
+              <div>
+                <label className="text-sm font-medium">Description</label>
+                <Textarea
+                  value={newGroup.description}
+                  onChange={(e) => setNewGroup({ ...newGroup, description: e.target.value })}
+                  placeholder="Describe your group's focus and goals"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label htmlFor="name">Group Name</Label>
-                  <Input
-                    id="name"
-                    placeholder="e.g., JAMB Mathematics 2024"
-                    value={newGroup.name}
-                    onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="description">Description</Label>
-                  <Textarea
-                    id="description"
-                    placeholder="What will this group focus on?"
-                    value={newGroup.description}
-                    onChange={(e) => setNewGroup({ ...newGroup, description: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="examFocus">Exam Focus</Label>
+                  <label className="text-sm font-medium">Group Type</label>
                   <Select
-                    value={newGroup.exam_focus}
-                    onValueChange={(value) => setNewGroup({ ...newGroup, exam_focus: value })}
+                    value={newGroup.group_type}
+                    onValueChange={(value) => setNewGroup({ ...newGroup, group_type: value })}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select exam type" />
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="public">Public</SelectItem>
+                      <SelectItem value="private">Private</SelectItem>
+                      <SelectItem value="invite_only">Invite Only</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Max Members</label>
+                  <Input
+                    type="number"
+                    value={newGroup.max_members}
+                    onChange={(e) => setNewGroup({ ...newGroup, max_members: Number.parseInt(e.target.value) })}
+                    min="5"
+                    max="100"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-sm font-medium">Subject Focus</label>
+                  <Select
+                    value={newGroup.subject_focus}
+                    onValueChange={(value) => setNewGroup({ ...newGroup, subject_focus: value })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select subject" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Mathematics">Mathematics</SelectItem>
+                      <SelectItem value="English">English</SelectItem>
+                      <SelectItem value="Physics">Physics</SelectItem>
+                      <SelectItem value="Chemistry">Chemistry</SelectItem>
+                      <SelectItem value="Biology">Biology</SelectItem>
+                      <SelectItem value="Economics">Economics</SelectItem>
+                      <SelectItem value="Government">Government</SelectItem>
+                      <SelectItem value="Literature">Literature</SelectItem>
+                      <SelectItem value="Geography">Geography</SelectItem>
+                      <SelectItem value="History">History</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Exam Target</label>
+                  <Select
+                    value={newGroup.exam_target}
+                    onValueChange={(value) => setNewGroup({ ...newGroup, exam_target: value })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select exam" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="JAMB">JAMB</SelectItem>
                       <SelectItem value="WAEC">WAEC</SelectItem>
                       <SelectItem value="NECO">NECO</SelectItem>
-                      <SelectItem value="COMMON_ENTRANCE">Common Entrance</SelectItem>
-                      <SelectItem value="POST_UTME">Post-UTME</SelectItem>
-                      <SelectItem value="GENERAL">General Studies</SelectItem>
+                      <SelectItem value="Common Entrance">Common Entrance</SelectItem>
+                      <SelectItem value="Post-UTME">Post-UTME</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id="isPublic"
-                    checked={newGroup.is_public}
-                    onChange={(e) => setNewGroup({ ...newGroup, is_public: e.target.checked })}
-                  />
-                  <Label htmlFor="isPublic">Make group public (others can discover and join)</Label>
-                </div>
-                <Button onClick={createStudyGroup} className="w-full">
-                  Create Group
-                </Button>
               </div>
-            </DialogContent>
-          </Dialog>
-        </div>
+              <Button onClick={handleCreateGroup} className="w-full">
+                Create Group
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
 
-      {/* Tabs */}
       <Tabs defaultValue="my-groups" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="my-groups">My Groups ({myGroups.length})</TabsTrigger>
-          <TabsTrigger value="discover">Discover Groups</TabsTrigger>
-          <TabsTrigger value="buddy-matching">Study Buddies</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-5">
+          <TabsTrigger value="my-groups">My Groups</TabsTrigger>
+          <TabsTrigger value="discover">Discover</TabsTrigger>
+          <TabsTrigger value="sessions">Study Sessions</TabsTrigger>
+          <TabsTrigger value="discussions">Discussions</TabsTrigger>
+          <TabsTrigger value="study-buddies">Study Buddies</TabsTrigger>
         </TabsList>
 
         <TabsContent value="my-groups" className="space-y-4">
-          {myGroups.length === 0 ? (
-            <Card>
-              <CardContent className="text-center py-12">
-                <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">No study groups yet</h3>
-                <p className="text-gray-600 mb-4">Create or join a study group to start collaborating with others</p>
-                <Button onClick={() => setShowCreateDialog(true)}>Create Your First Group</Button>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {myGroups.map((group) => (
-                <Card key={group.id} className="hover:shadow-md transition-shadow">
-                  <CardHeader>
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <CardTitle className="text-lg">{group.name}</CardTitle>
-                        <CardDescription className="mt-1">{group.description}</CardDescription>
-                      </div>
-                      <Badge variant="outline">{group.exam_focus}</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-gray-600">Members</span>
-                        <span className="font-medium">
-                          {group.member_count}/{group.max_members}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-gray-600">Group Code</span>
-                        <code className="bg-gray-100 px-2 py-1 rounded text-xs font-mono">{group.group_code}</code>
-                      </div>
-                      <div className="flex gap-2 pt-2">
-                        <Button
-                          size="sm"
-                          className="flex-1"
-                          onClick={() => (window.location.href = `/study-groups/${group.id}`)}
-                        >
-                          <MessageCircle className="h-4 w-4 mr-1" />
-                          Open
-                        </Button>
-                        <Button size="sm" variant="outline">
-                          <Calendar className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="discover" className="space-y-4">
-          <div className="flex gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-              <Input
-                placeholder="Search groups by name or exam type..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredPublicGroups.map((group) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {userGroups.map((group) => (
               <Card key={group.id} className="hover:shadow-md transition-shadow">
                 <CardHeader>
                   <div className="flex items-start justify-between">
-                    <div className="flex-1">
+                    <div className="space-y-1">
                       <CardTitle className="text-lg">{group.name}</CardTitle>
-                      <CardDescription className="mt-1">{group.description}</CardDescription>
+                      <div className="flex items-center gap-2">
+                        <Badge className={getGroupTypeColor(group.group_type)}>{group.group_type}</Badge>
+                        {group.member_role === "admin" && <Crown className="h-4 w-4 text-yellow-600" />}
+                      </div>
                     </div>
-                    <Badge variant="outline">{group.exam_focus}</Badge>
                   </div>
+                  <CardDescription className="line-clamp-2">{group.description}</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-600">Created by</span>
-                      <span className="font-medium">{group.creator_name}</span>
+                      <span className="text-muted-foreground">Subject:</span>
+                      <Badge variant="outline">{group.subject_focus}</Badge>
                     </div>
                     <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-600">Members</span>
-                      <span className="font-medium">
-                        {group.member_count}/{group.max_members}
+                      <span className="text-muted-foreground">Exam:</span>
+                      <Badge variant="outline">{group.exam_target}</Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Members:</span>
+                      <span>
+                        {group.current_members}/{group.max_members}
                       </span>
                     </div>
-                    <Button
-                      size="sm"
-                      className="w-full"
-                      onClick={() => joinStudyGroup(group.id)}
-                      disabled={group.member_count >= group.max_members}
-                    >
-                      {group.member_count >= group.max_members ? "Group Full" : "Join Group"}
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Code:</span>
+                      <code className="bg-gray-100 px-2 py-1 rounded text-xs">{group.group_code}</code>
+                    </div>
+                    <div className="flex gap-2 pt-2">
+                      <Button size="sm" className="flex-1">
+                        <MessageCircle className="h-4 w-4 mr-2" />
+                        Open
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => onLeaveGroup(group.id)}>
+                        Leave
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {userGroups.length === 0 && (
+              <div className="col-span-full text-center py-8 text-muted-foreground">
+                <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>You haven't joined any study groups yet.</p>
+                <p className="text-sm">Discover groups or create your own to get started!</p>
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        <TabsContent value="discover" className="space-y-4">
+          <div className="flex gap-4 items-center">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search groups..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-10"
+              />
+            </div>
+            <Select value={selectedSubject} onValueChange={setSelectedSubject}>
+              <SelectTrigger className="w-48">
+                <SelectValue placeholder="Filter by subject" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Subjects</SelectItem>
+                <SelectItem value="Mathematics">Mathematics</SelectItem>
+                <SelectItem value="English">English</SelectItem>
+                <SelectItem value="Physics">Physics</SelectItem>
+                <SelectItem value="Chemistry">Chemistry</SelectItem>
+                <SelectItem value="Biology">Biology</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredGroups.map((group) => (
+              <Card key={group.id} className="hover:shadow-md transition-shadow">
+                <CardHeader>
+                  <div className="flex items-start justify-between">
+                    <div className="space-y-1">
+                      <CardTitle className="text-lg">{group.name}</CardTitle>
+                      <Badge className={getGroupTypeColor(group.group_type)}>{group.group_type}</Badge>
+                    </div>
+                  </div>
+                  <CardDescription className="line-clamp-2">{group.description}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Subject:</span>
+                      <Badge variant="outline">{group.subject_focus}</Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Exam:</span>
+                      <Badge variant="outline">{group.exam_target}</Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Members:</span>
+                      <span>
+                        {group.current_members}/{group.max_members}
+                      </span>
+                    </div>
+                    <Button onClick={() => onJoinGroup(group.id)} className="w-full" size="sm">
+                      <UserPlus className="h-4 w-4 mr-2" />
+                      Join Group
                     </Button>
                   </div>
                 </CardContent>
@@ -458,23 +463,320 @@ export function StudyGroupsDashboard() {
           </div>
         </TabsContent>
 
-        <TabsContent value="buddy-matching" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Find Study Buddies</CardTitle>
-              <CardDescription>Connect with individual students for one-on-one study sessions</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="text-center py-8">
-                <UserPlus className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">Study Buddy Matching</h3>
-                <p className="text-gray-600 mb-4">
-                  Get matched with students who have similar study goals and schedules
-                </p>
-                <Button>Find Study Buddies</Button>
+        <TabsContent value="sessions" className="space-y-4">
+          <div className="flex justify-between items-center">
+            <h2 className="text-xl font-semibold">Upcoming Study Sessions</h2>
+            <Dialog open={showCreateSession} onOpenChange={setShowCreateSession}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="h-4 w-4 mr-2" />
+                  Schedule Session
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Schedule Study Session</DialogTitle>
+                  <DialogDescription>Create a collaborative study session for your group</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium">Session Name</label>
+                    <Input
+                      value={newSession.session_name}
+                      onChange={(e) => setNewSession({ ...newSession, session_name: e.target.value })}
+                      placeholder="e.g., Mathematics Quiz Battle"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium">Description</label>
+                    <Textarea
+                      value={newSession.description}
+                      onChange={(e) => setNewSession({ ...newSession, description: e.target.value })}
+                      placeholder="Describe what you'll study together"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-sm font-medium">Session Type</label>
+                      <Select
+                        value={newSession.session_type}
+                        onValueChange={(value) => setNewSession({ ...newSession, session_type: value })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="flashcards">Flashcards Review</SelectItem>
+                          <SelectItem value="quiz">Quiz Competition</SelectItem>
+                          <SelectItem value="discussion">Group Discussion</SelectItem>
+                          <SelectItem value="peer_review">Peer Review</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="text-sm font-medium">Max Participants</label>
+                      <Input
+                        type="number"
+                        value={newSession.max_participants}
+                        onChange={(e) =>
+                          setNewSession({ ...newSession, max_participants: Number.parseInt(e.target.value) })
+                        }
+                        min="2"
+                        max="50"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-sm font-medium">Start Time</label>
+                      <Input
+                        type="datetime-local"
+                        value={newSession.scheduled_start}
+                        onChange={(e) => setNewSession({ ...newSession, scheduled_start: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-sm font-medium">End Time</label>
+                      <Input
+                        type="datetime-local"
+                        value={newSession.scheduled_end}
+                        onChange={(e) => setNewSession({ ...newSession, scheduled_end: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium">Group</label>
+                    <Select
+                      value={newSession.group_id}
+                      onValueChange={(value) => setNewSession({ ...newSession, group_id: value })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select group" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {userGroups.map((group) => (
+                          <SelectItem key={group.id} value={group.id}>
+                            {group.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button onClick={handleCreateSession} className="w-full">
+                    Schedule Session
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+
+          <div className="space-y-4">
+            {groupSessions.map((session) => (
+              <Card key={session.id}>
+                <CardContent className="p-4">
+                  <div className="flex items-start justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-2xl">{getSessionTypeIcon(session.session_type)}</span>
+                        <div>
+                          <h3 className="font-semibold">{session.session_name}</h3>
+                          <p className="text-sm text-muted-foreground">{session.description}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                        <div className="flex items-center gap-1">
+                          <Calendar className="h-4 w-4" />
+                          <span>{new Date(session.scheduled_start).toLocaleDateString()}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Clock className="h-4 w-4" />
+                          <span>
+                            {new Date(session.scheduled_start).toLocaleTimeString()} -{" "}
+                            {new Date(session.scheduled_end).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Users className="h-4 w-4" />
+                          <span>
+                            {session.current_participants}/{session.max_participants}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <Button onClick={() => onJoinSession(session.id)} size="sm">
+                      Join Session
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {groupSessions.length === 0 && (
+              <div className="text-center py-8 text-muted-foreground">
+                <Calendar className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>No upcoming study sessions.</p>
+                <p className="text-sm">Schedule a session to study with your group!</p>
               </div>
-            </CardContent>
-          </Card>
+            )}
+          </div>
+        </TabsContent>
+
+        <TabsContent value="discussions" className="space-y-4">
+          <div className="flex justify-between items-center">
+            <h2 className="text-xl font-semibold">Group Discussions</h2>
+            <Dialog open={showCreateDiscussion} onOpenChange={setShowCreateDiscussion}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="h-4 w-4 mr-2" />
+                  Start Discussion
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Start New Discussion</DialogTitle>
+                  <DialogDescription>Ask questions or share knowledge with your study group</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium">Title</label>
+                    <Input
+                      value={newDiscussion.title}
+                      onChange={(e) => setNewDiscussion({ ...newDiscussion, title: e.target.value })}
+                      placeholder="What would you like to discuss?"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium">Description</label>
+                    <Textarea
+                      value={newDiscussion.description}
+                      onChange={(e) => setNewDiscussion({ ...newDiscussion, description: e.target.value })}
+                      placeholder="Provide more details about your question or topic"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-sm font-medium">Discussion Type</label>
+                      <Select
+                        value={newDiscussion.discussion_type}
+                        onValueChange={(value) => setNewDiscussion({ ...newDiscussion, discussion_type: value })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="general">General Discussion</SelectItem>
+                          <SelectItem value="question">Question</SelectItem>
+                          <SelectItem value="study_help">Study Help</SelectItem>
+                          <SelectItem value="announcement">Announcement</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="text-sm font-medium">Group</label>
+                      <Select
+                        value={newDiscussion.group_id}
+                        onValueChange={(value) => setNewDiscussion({ ...newDiscussion, group_id: value })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select group" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {userGroups.map((group) => (
+                            <SelectItem key={group.id} value={group.id}>
+                              {group.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <Button onClick={handleCreateDiscussion} className="w-full">
+                    Start Discussion
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+
+          <div className="space-y-4">
+            {discussions.map((discussion) => (
+              <Card key={discussion.id} className="hover:shadow-md transition-shadow cursor-pointer">
+                <CardContent className="p-4">
+                  <div className="flex items-start justify-between">
+                    <div className="space-y-2 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-semibold">{discussion.title}</h3>
+                        <Badge className={getDiscussionTypeColor(discussion.discussion_type)}>
+                          {discussion.discussion_type.replace("_", " ")}
+                        </Badge>
+                        {discussion.is_pinned && <Badge variant="outline">Pinned</Badge>}
+                      </div>
+                      <p className="text-sm text-muted-foreground line-clamp-2">{discussion.description}</p>
+                      <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                        <span>{discussion.reply_count} replies</span>
+                        <span>Last activity: {new Date(discussion.last_activity).toLocaleDateString()}</span>
+                      </div>
+                    </div>
+                    <Button variant="ghost" size="sm">
+                      <MessageCircle className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {discussions.length === 0 && (
+              <div className="text-center py-8 text-muted-foreground">
+                <MessageCircle className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>No discussions yet.</p>
+                <p className="text-sm">Start a conversation with your study group!</p>
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        <TabsContent value="study-buddies" className="space-y-4">
+          <div>
+            <h2 className="text-xl font-semibold mb-4">Find Study Buddies</h2>
+            <p className="text-muted-foreground mb-6">Connect with like-minded learners who share your study goals</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {studyBuddies.map((buddy) => (
+              <Card key={buddy.id} className="hover:shadow-md transition-shadow">
+                <CardContent className="p-4">
+                  <div className="flex items-start gap-3">
+                    <Avatar className="h-12 w-12">
+                      <AvatarImage src={buddy.avatar || "/placeholder.svg"} />
+                      <AvatarFallback>{buddy.name.charAt(0)}</AvatarFallback>
+                    </Avatar>
+                    <div className="flex-1 space-y-2">
+                      <div>
+                        <h3 className="font-semibold">{buddy.name}</h3>
+                        <p className="text-sm text-muted-foreground">{buddy.subject_focus}</p>
+                      </div>
+                      <p className="text-xs text-muted-foreground line-clamp-2">{buddy.study_goals}</p>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1">
+                          <Target className="h-3 w-3 text-green-600" />
+                          <span className="text-xs text-green-600">{buddy.compatibility_score}% match</span>
+                        </div>
+                        <Button size="sm" onClick={() => onSendBuddyRequest(buddy.id, "")}>
+                          <UserPlus className="h-3 w-3 mr-1" />
+                          Connect
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {studyBuddies.length === 0 && (
+              <div className="col-span-full text-center py-8 text-muted-foreground">
+                <UserPlus className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>No study buddy suggestions available.</p>
+                <p className="text-sm">Complete your profile to get personalized matches!</p>
+              </div>
+            )}
+          </div>
         </TabsContent>
       </Tabs>
     </div>
